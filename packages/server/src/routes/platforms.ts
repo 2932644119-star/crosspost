@@ -1,8 +1,16 @@
-﻿import { Hono } from "hono";
+import { Hono } from "hono";
+import { listAdapters } from "../services/adapter-registry.js";
 
 export const platformsRoute = new Hono()
   .get("/", async (c) => {
-    return c.json({ platforms: [] });
+    const adapters = listAdapters();
+    return c.json({
+      platforms: adapters.map((a) => ({
+        id: a.platformId,
+        name: a.platformName,
+        capabilities: a.capabilities,
+      })),
+    });
   })
   .post("/:platform/auth", async (c) => {
     return c.json({ ok: true });

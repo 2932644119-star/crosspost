@@ -10,6 +10,18 @@ importers:
 
   packages/adapters/core: {}
 
+  packages/adapters/wechat:
+    dependencies:
+      '@crosspost/core':
+        specifier: workspace:*
+        version: link:../core
+
+  packages/adapters/zhihu:
+    dependencies:
+      '@crosspost/core':
+        specifier: workspace:*
+        version: link:../core
+
   packages/server:
     dependencies:
       '@crosspost/core':
