@@ -11,13 +11,6 @@ const WECHAT_MP = "https://mp.weixin.qq.com";
 const QRCODE_DIR = join(process.cwd(), "data", "qrcode");
 const UPLOAD_DIR = join(process.cwd(), "data", "uploads");
 
-// Active QR code login sessions
-const qrSessions = new Map<string, { resolve: (s: Session) => void; reject: (e: Error) => void }>();
-
-export function getQrSession(sessionId: string) {
-  return qrSessions.get(sessionId);
-}
-
 export const wechatAdapter: PlatformAdapter = {
   platformId: "wechat",
   platformName: "微信公众号",
@@ -33,101 +26,105 @@ export const wechatAdapter: PlatformAdapter = {
     return buf;
   },
 
-  async login(_credentials: Credentials): Promise<Session> {
-    // QR code login flow
-    const sessionId = `wechat-${Date.now()}`;
+  async login(credentials: Credentials): Promise<Session> {
+    // Support both cookie and qrcode login
+    if (credentials.type === "cookie") {
+      const cookieStr = credentials.data.cookie || "";
+      if (!cookieStr) throw new Error("Cookie 不能为空");
 
-    return new Promise<Session>(async (resolve, reject) => {
-      qrSessions.set(sessionId, { resolve, reject });
+      // Validate by checking if cookie can access WeChat MP home
+      const res = await fetch(`${WECHAT_MP}/cgi-bin/home?t=home/index&lang=zh_CN`, {
+        headers: {
+          Cookie: cookieStr,
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        },
+        redirect: "manual",
+      });
 
-      try {
-        const browser = await getBrowser();
-        const context = await browser.newContext({
-          viewport: { width: 1280, height: 800 },
-        });
-        const page = await context.newPage();
-
-        // Navigate to WeChat MP login
-        await page.goto(`${WECHAT_MP}/`, { waitUntil: "networkidle", timeout: 30000 });
-
-        // Wait for QR code to appear
-        await page.waitForSelector("img.qrcode, .login_qrcode img, .qrcode_img img, img[src*='qrcode']", {
-          timeout: 15000,
-        }).catch(() => {
-          throw new Error("未找到登录二维码，请确认微信公众平台页面是否正常");
-        });
-
-        // Screenshot QR code
-        mkdirSync(QRCODE_DIR, { recursive: true });
-        const qrPath = join(QRCODE_DIR, `${sessionId}.png`);
-        const qrElement = await page.$("img.qrcode, .login_qrcode img, .qrcode_img img, img[src*='qrcode']");
-        if (qrElement) {
-          await qrElement.screenshot({ path: qrPath });
-        } else {
-          await page.screenshot({ path: qrPath });
-        }
-
-        console.log("[wechat] QR code saved:", qrPath);
-
-        // Store context reference for polling
-        (qrSessions.get(sessionId) as any)._context = context;
-        (qrSessions.get(sessionId) as any)._page = page;
-
-        // Wait for login success (URL changes after scan)
-        try {
-          await page.waitForURL((url) => url.toString().includes("cgi-bin/home"), {
-            timeout: 120000, // 2 minutes
-          });
-
-          // Get cookies
-          const cookies = await context.cookies();
-          const cookieStr = cookies.map((c) => `${c.name}=${c.value}`).join("; ");
-
-          // Save browser state
-          const state = await context.storageState();
-
-          // Clean up QR code file
-          try {
-            const fs = await import("node:fs");
-            fs.unlinkSync(qrPath);
-          } catch {}
-
-          await context.close();
-
-          const session: Session = {
-            platformId: "wechat",
-            cookies: cookieStr,
-            browserState: JSON.stringify(state),
-            expiresAt: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(), // 2 hours
-          };
-
-          qrSessions.delete(sessionId);
-          resolve(session);
-
-        } catch (err: any) {
-          await context.close();
-          qrSessions.delete(sessionId);
-          reject(new Error("扫码登录超时，请重试"));
-        }
-
-      } catch (err: any) {
-        qrSessions.delete(sessionId);
-        reject(err);
+      // If logged in, the response should be 200 and not redirect to login
+      if (res.status !== 200 || res.headers.get("location")?.includes("login")) {
+        throw new Error("Cookie 无效或已过期");
       }
-    });
+
+      // Generate browser state from cookie for Playwright operations
+      const browser = await getBrowser();
+      const context = await browser.newContext();
+      const cookiePairs = cookieStr.split(";").map((c) => c.trim()).filter(Boolean);
+      const cookies = cookiePairs.map((pair) => {
+        const [name, ...rest] = pair.split("=");
+        return {
+          name: name.trim(),
+          value: rest.join("=").trim(),
+          domain: ".qq.com",
+          path: "/",
+        };
+      });
+      await context.addCookies(cookies);
+      const state = await context.storageState();
+      await context.close();
+
+      console.log("[wechat] Cookie login successful");
+
+      return {
+        platformId: "wechat",
+        cookies: cookieStr,
+        browserState: JSON.stringify(state),
+        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+      };
+    }
+
+    // QR code login flow
+    if (credentials.type === "qrcode") {
+      const browser = await getBrowser();
+      const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+      const page = await context.newPage();
+
+      await page.goto(`${WECHAT_MP}/`, { waitUntil: "networkidle", timeout: 30000 });
+
+      await page.waitForSelector("img.qrcode, .login_qrcode img, .qrcode_img img, img[src*='qrcode']", {
+        timeout: 15000,
+      }).catch(() => { throw new Error("未找到登录二维码"); });
+
+      mkdirSync(QRCODE_DIR, { recursive: true });
+      const qrPath = join(QRCODE_DIR, `wechat-qr.png`);
+      const qrElement = await page.$("img.qrcode, .login_qrcode img, .qrcode_img img, img[src*='qrcode']");
+      if (qrElement) {
+        await qrElement.screenshot({ path: qrPath });
+      } else {
+        await page.screenshot({ path: qrPath });
+      }
+
+      console.log("[wechat] QR code saved:", qrPath);
+
+      // Wait for login
+      await page.waitForURL((url) => url.toString().includes("cgi-bin/home"), { timeout: 120000 });
+
+      const cookies = await context.cookies();
+      const cookieStr = cookies.map((c) => `${c.name}=${c.value}`).join("; ");
+      const state = await context.storageState();
+
+      try { (await import("node:fs")).unlinkSync(qrPath); } catch {}
+      await context.close();
+
+      return {
+        platformId: "wechat",
+        cookies: cookieStr,
+        browserState: JSON.stringify(state),
+        expiresAt: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
+      };
+    }
+
+    throw new Error(`不支持的登录方式: ${credentials.type}`);
   },
 
   async validateSession(session: Session): Promise<boolean> {
-    if (!session.browserState) return false;
+    if (!session.cookies) return false;
     try {
-      const browser = await getBrowser();
-      const state = JSON.parse(session.browserState);
-      const context = await browser.newContext({ storageState: state });
-      const page = await context.newPage();
-      await page.goto(`${WECHAT_MP}/cgi-bin/home`, { waitUntil: "networkidle", timeout: 15000 });
-      const loggedIn = page.url().includes("cgi-bin/home");
-      await context.close();
-      return loggedIn;
+      const res = await fetch(`${WECHAT_MP}/cgi-bin/home?t=home/index&lang=zh_CN`, {
+        headers: { Cookie: session.cookies, "User-Agent": "Mozilla/5.0" },
+        redirect: "manual",
+      });
+      return res.status === 200 && !res.headers.get("location")?.includes("login");
     } catch {
       return false;
     }
@@ -148,72 +145,56 @@ export const wechatAdapter: PlatformAdapter = {
     const page = await context.newPage();
 
     try {
-      // Navigate to article creation page
-      onProgress?.({ publishId: "", platformId: "wechat", phase: "submitting", message: "正在打开编辑器...", percent: 10 });
+      onProgress?.({ publishId: "", platformId: "wechat", phase: "submitting", message: "打开编辑器...", percent: 10 });
       await page.goto(`${WECHAT_MP}/cgi-bin/appmsg?t=media/appmsg_edit_v2&action=edit&isNew=1&type=77`, {
-        waitUntil: "networkidle",
-        timeout: 30000,
+        waitUntil: "networkidle", timeout: 30000,
       });
 
-      // Fill title
       onProgress?.({ publishId: "", platformId: "wechat", phase: "submitting", message: "填写标题...", percent: 30 });
       const titleInput = await page.waitForSelector("#title", { timeout: 10000 });
       await titleInput?.fill(input.title);
 
-      // Upload cover image if provided
       if (input.coverImage) {
         onProgress?.({ publishId: "", platformId: "wechat", phase: "uploading_images", message: "上传封面图...", percent: 50 });
-        // Click cover upload area
-        const coverUpload = await page.$(".js_cover_area .js_upload_cover");
-        if (coverUpload) {
-          const fileInput = await page.$(".js_cover_area input[type='file']");
-          if (fileInput) {
-            await fileInput.setInputFiles(input.coverImage);
-            await page.waitForTimeout(3000);
-          }
+        const fileInput = await page.$(".js_cover_area input[type='file']");
+        if (fileInput) {
+          await fileInput.setInputFiles(input.coverImage);
+          await page.waitForTimeout(3000);
         }
       }
 
-      // Switch to source mode and paste HTML content
       onProgress?.({ publishId: "", platformId: "wechat", phase: "submitting", message: "填入内容...", percent: 70 });
-      
-      // Try to find and click the HTML/source mode button
+
       const sourceBtn = await page.$("a[title='HTML'], .js_editor_source");
       if (sourceBtn) {
         await sourceBtn.click();
         await page.waitForTimeout(500);
         const textarea = await page.$("#edui1_iframeholder ~ textarea, #editorTextarea, textarea.js_editor_source_input");
         if (textarea) {
-          await textarea.fill("");
           await textarea.fill(input.platformContent);
         }
       } else {
-        // Fallback: try to paste into the editor iframe
         const iframe = await page.$("#ueditor_0");
         if (iframe) {
           const frame = await iframe.contentFrame();
           if (frame) {
             await frame.click("body");
-            await frame.keyboard.press("Control+a");
+            await page.keyboard.press("Control+a");
             await page.keyboard.type(input.platformContent, { delay: 5 });
           }
         }
       }
 
-      // Click preview/publish button
       onProgress?.({ publishId: "", platformId: "wechat", phase: "submitting", message: "提交发布...", percent: 85 });
-      
-      // Click "Save and publish" or similar
+
       const publishBtn = await page.$("#js_send, .js_btn_publish, a[title='发布']");
       if (publishBtn) {
         await publishBtn.click();
         await page.waitForTimeout(3000);
       }
 
-      // Try to get the article URL
       let url = "";
       try {
-        // After publishing, WeChat redirects to article list
         await page.waitForURL((u) => u.toString().includes("appmsg"), { timeout: 10000 }).catch(() => {});
         url = page.url();
       } catch {}
@@ -222,14 +203,9 @@ export const wechatAdapter: PlatformAdapter = {
       await context.close();
 
       return { success: true, url: url || "(已发布)", platformId: "wechat" };
-
     } catch (err: any) {
       await context.close().catch(() => {});
-      return {
-        success: false,
-        error: `微信公众号发布失败: ${err.message}`,
-        platformId: "wechat",
-      };
+      return { success: false, error: `发布失败: ${err.message}`, platformId: "wechat" };
     }
   },
 
@@ -242,13 +218,8 @@ export const wechatAdapter: PlatformAdapter = {
     const page = await context.newPage();
 
     try {
-      // Navigate to media library upload
-      await page.goto(`${WECHAT_MP}/cgi-bin/filepage?type=image`, {
-        waitUntil: "networkidle",
-        timeout: 20000,
-      });
+      await page.goto(`${WECHAT_MP}/cgi-bin/filepage?type=image`, { waitUntil: "networkidle", timeout: 20000 });
 
-      // Save file to temp and upload
       const tmpPath = join(UPLOAD_DIR, `wechat-upload-${Date.now()}.png`);
       mkdirSync(UPLOAD_DIR, { recursive: true });
       writeFileSync(tmpPath, file);
@@ -259,13 +230,8 @@ export const wechatAdapter: PlatformAdapter = {
         await page.waitForTimeout(5000);
       }
 
-      // Get uploaded image URL from the media library
-      const imgUrl = await page.$eval(".img_item img", (el) => (el as HTMLImageElement).src)
-        .catch(() => "");
-
+      const imgUrl = await page.$eval(".img_item img", (el) => (el as HTMLImageElement).src).catch(() => "");
       await context.close();
-
-      // Clean up temp file
       try { (await import("node:fs")).unlinkSync(tmpPath); } catch {}
 
       return imgUrl || "uploaded";
