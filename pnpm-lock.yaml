@@ -34,6 +34,12 @@ importers:
         specifier: workspace:*
         version: link:../core
 
+  packages/adapters/xiaohongshu:
+    dependencies:
+      '@crosspost/core':
+        specifier: workspace:*
+        version: link:../core
+
   packages/adapters/zhihu:
     dependencies:
       '@crosspost/core':

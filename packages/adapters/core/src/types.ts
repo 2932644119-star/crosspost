@@ -1,5 +1,5 @@
-﻿// ==================== Platform identifiers ====================
-export type PlatformId = "wechat" | "zhihu" | "weibo" | "csdn" | "juejin";
+// ==================== Platform identifiers ====================
+export type PlatformId = "wechat" | "zhihu" | "weibo" | "csdn" | "juejin" | "xiaohongshu";
 
 // ==================== Adapter capabilities ====================
 export interface AdapterCapabilities {
