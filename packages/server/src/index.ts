@@ -1,5 +1,6 @@
-﻿import { Hono } from "hono";
+import { Hono } from "hono";
 import { cors } from "hono/cors";
+import { serve } from "@hono/node-server";
 import { articlesRoute } from "./routes/articles.js";
 import { platformsRoute } from "./routes/platforms.js";
 import { imagesRoute } from "./routes/images.js";
@@ -25,7 +26,7 @@ getBrowser().catch((err) => console.warn("[browser] warm-up failed:", err.messag
 
 console.log("[server] Crosspost server starting on http://localhost:" + port);
 
-export default { port, fetch: app.fetch };
+serve({ fetch: app.fetch, port });
 
 process.on("SIGINT", async () => {
   console.log("\n[server] Shutting down...");
