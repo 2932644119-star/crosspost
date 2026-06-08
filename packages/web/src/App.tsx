@@ -117,7 +117,7 @@ export default function App() {
       {/* Main area */}
       <main className="flex-1 p-4 overflow-hidden flex gap-4">
         <div className="flex-1 overflow-y-auto">
-          <Editor onChange={setMarkdown} />
+          <Editor articleId={articleId} onChange={setMarkdown} />
         </div>
         <div className="w-[420px] shrink-0 overflow-y-auto flex flex-col gap-3">
           <PreviewPanel markdown={markdown} />

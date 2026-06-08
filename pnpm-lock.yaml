@@ -10,7 +10,25 @@ importers:
 
   packages/adapters/core: {}
 
+  packages/adapters/csdn:
+    dependencies:
+      '@crosspost/core':
+        specifier: workspace:*
+        version: link:../core
+
+  packages/adapters/juejin:
+    dependencies:
+      '@crosspost/core':
+        specifier: workspace:*
+        version: link:../core
+
   packages/adapters/wechat:
+    dependencies:
+      '@crosspost/core':
+        specifier: workspace:*
+        version: link:../core
+
+  packages/adapters/weibo:
     dependencies:
       '@crosspost/core':
         specifier: workspace:*

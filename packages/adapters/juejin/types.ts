@@ -1,0 +1,2 @@
+import type { AdapterCapabilities } from "@crosspost/core";
+export const CAPS: AdapterCapabilities = { supportsCodeHighlight:true,supportsMath:true,supportsMermaid:true,supportsTables:true,maxImageWidth:800 };

@@ -1,0 +1,13 @@
+version: "3.8"
+services:
+  crosspost:
+    build: .
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - DATABASE_PATH=/app/data/crosspost.db
+      - UPLOAD_DIR=/app/data/uploads
+      - CORS_ORIGIN=*
+    restart: unless-stopped
