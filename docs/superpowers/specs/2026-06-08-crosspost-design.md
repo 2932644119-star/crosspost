@@ -24,7 +24,7 @@ Crosspost 是一个开源的国内多平台内容分发工具。用户在 Web �
 
 ### 1.2 渲染引擎
 
-Markdown → 各平台原生格式的转换层。**渲染引擎是转换逻辑的集中地**，从各适配器读取转换规则，执行转换。
+Markdown → 各平台原生格式的转换层。**渲染引擎是转换逻辑的集中地**，从各适配器的 `capabilities` 读取该平台的能力白名单，据此决定转换策略。
 
 | 平台 | 输出格式 | 特殊处理 | 预览 |
 |---|---|---|---|
@@ -34,19 +34,15 @@ Markdown → 各平台原生格式的转换层。**渲染引擎是转换逻辑�
 | CSDN | Markdown（GFM） | 基本透传 | 前端 Markdown 预览 |
 | 掘金 | Markdown（GFM） | 基本透传，注意掘金草稿 API 字段差异 | 前端 Markdown 预览 |
 
-每个适配器暴露能力白名单，渲染引擎据此选择转换策略：
+转换规则完全由 `AdapterCapabilities` 驱动：
 
-```typescript
-interface AdapterCapabilities {
-  supportsCodeHighlight: boolean;
-  supportsMath: boolean;
-  supportsMermaid: boolean;
-  supportsTables: boolean;
-  maxImageWidth: number;
-}
-```
+- `supportsCodeHighlight === false` → 代码块调用 `adapter.renderFallbackImage()` 转图片
+- `supportsMath === false` → KaTeX 公式调用 `adapter.renderFallbackImage()` 转图片
+- `supportsTables === false` → 表格调用 `adapter.renderFallbackImage()` 转图片
+- `supportsMermaid === false` → Mermaid 图表调用 `adapter.renderFallbackImage()` 转图片
+- `maxImageWidth` → 缩放内嵌图片至该宽度
 
-降级策略：不支持的功能 → 调用适配器的 `renderFallbackImage()`（后端）生成图片替代。
+转换在发布时按需执行：每个目标平台独立调用渲染引擎，生成该平台的 `platformContent`，无需预先存储。
 
 ### 1.3 发布引擎
 
@@ -82,25 +78,23 @@ interface Credentials {
 // 登录会话
 interface Session {
   platformId: string;
-  cookies?: string;          // Cookie JSON（API 类平台）
-  browserState?: string;     // Playwright storageState（浏览器类平台）
-  expiresAt: string;         // ISO 8601
+  cookies?: string;             // Cookie JSON（API 类平台）
+  browserState?: string;        // Playwright storageState（浏览器类平台）
+  expiresAt: string;            // ISO 8601
 }
 
-// 待发布文章（渲染引擎已转换好）
-interface Article {
-  id: string;
+// 发布输入——渲染引擎转换后传给适配器
+interface PublishInput {
   title: string;
-  content: string;           // Markdown 原文
-  platformContent: string;   // 已转换的平台格式
+  platformContent: string;      // 渲染引擎已转换的平台格式
   tags?: string[];
-  coverImage?: string;       // 封面图本地路径
+  coverImage?: string;          // 封面图本地路径
 }
 
 // 发布结果
 interface PublishResult {
   success: boolean;
-  url?: string;              // 发布后的公开链接
+  url?: string;                 // 发布后的公开链接
   error?: string;
   platformId: string;
 }
@@ -111,13 +105,16 @@ interface PublishProgress {
   message: string;
   percent: number;
 }
+
+// 前端预览函数签名（浏览器环境，同步渲染到 DOM）
+type PreviewRenderer = (markdown: string, container: HTMLElement) => void;
 ```
 
 **适配器包结构**（每个平台一个目录）：
 
 ```
 adapters/wechat/
-├── index.ts           # PlatformAdapter 实现
+├── index.ts           # PlatformAdapter 实现（Node.js）
 ├── preview.ts         # PreviewRenderer 实现（纯浏览器兼容，零 Node 依赖）
 ├── types.ts           # 平台特有类型
 └── utils.ts           # 平台特有工具函数
@@ -142,7 +139,7 @@ interface PlatformAdapter {
   renderFallbackImage(markdown: string): Promise<Buffer>;  // 生成降级图片
   login(credentials: Credentials): Promise<Session>;
   validateSession(session: Session): Promise<boolean>;
-  publish(session: Session, article: Article, onProgress?: (p: PublishProgress) => void): Promise<PublishResult>;
+  publish(session: Session, input: PublishInput, onProgress?: (p: PublishProgress) => void): Promise<PublishResult>;
   uploadImage(session: Session, file: Buffer): Promise<string>;
 }
 ```
@@ -226,7 +223,7 @@ crosspost/
 │   │   │   └── index.ts     # 入口
 │   │   └── drizzle.config.ts
 │   └── adapters/            # 平台适配器包
-│       ├── core/            # 接口定义 & 类型（Credentials, Session, Article, etc.）
+│       ├── core/            # 接口定义 & 类型（PlatformAdapter, PreviewRenderer, etc.）
 │       ├── wechat/          # 微信公众号适配器
 │       │   ├── index.ts     # PlatformAdapter（Node.js）
 │       │   ├── preview.ts   # PreviewRenderer（浏览器兼容）
@@ -320,10 +317,12 @@ crosspost/
 3. 前端 POST /api/articles/:id/publish { platforms: ["wechat", "zhihu"] }
 4. 后端返回 { ok: true } 表示已接收入队
 5. 前端立即建立 SSE: GET /api/articles/:id/publish/stream
-6. 后端渲染引擎并行转换 Markdown → 各平台格式
-7. SSE 推送: { platformId: "wechat", phase: "uploading_images", percent: 20 }
-8. 逐个平台发布，SSE 持续推送进度
-9. 所有平台处理完毕，SSE 推送最终摘要 → 关闭连接
+6. 渲染引擎对每个平台独立转换 Markdown → platformContent（并行）
+7. 转换结果存入 article_platforms（status=pending）
+8. 逐个平台调用 adapter.publish(input, onProgress)
+   - SSE 推送: { platformId, phase: "uploading_images", percent: 20 } 等
+9. 每个平台发布完成/失败 → 更新 article_platforms 状态
+10. 所有平台处理完毕 → SSE 推送最终摘要 → 关闭连接
 ```
 
 ---
