@@ -19,17 +19,19 @@ Crosspost 是一个开源的国内多平台内容分发工具。用户在 Web �
 基于 Milkdown（React + TypeScript），扩展以下能力：
 
 - 标准 Markdown 编辑：标题、粗体、斜体、代码块、表格、图片、数学公式（KaTeX）、Mermaid 图表
-- 平台实时预览：右侧面板可切换目标平台预览，纯前端渲染（各适配器暴露浏览器兼容的 `previewRenderer` 函数）
+- 平台实时预览：右侧面板可切换目标平台预览，纯前端渲染，通过 `previewRegistry` 按 platformId 查找对应 `PreviewRenderer`
 - 平台差异提示：对不支持的功能（如微信公众号不支持代码高亮）在编辑时标注警告图标
 
 ### 1.2 渲染引擎
 
 Markdown → 各平台原生格式的转换层。**渲染引擎是转换逻辑的集中地**，从各适配器的 `capabilities` 读取该平台的能力白名单，据此决定转换策略。
 
-| 平台 | 输出格式 | 特殊处理 | 预览 |
+渲染引擎只负责**文本格式转换**（MD→HTML / MD→MD 透传），不处理图片上传。图片上传属于平台特定操作，由适配器在 `publish()` 阶段完成。
+
+| 平台 | 输出格式 | 降级处理 | 预览 |
 |---|---|---|---|
-| 微信公众号 | HTML 富文本（内联 CSS） | 代码块→截图，公式→图片 | 前端 HTML 预览 |
-| 知乎 | Markdown（原生支持） | 直接透传，需处理知乎特有的引用块语法 | 前端 Markdown 预览 |
+| 微信公众号 | HTML 富文本（内联 CSS，`<img>` 保留本地路径） | 代码块→截图，公式→图片 | 前端 HTML 预览 |
+| 知乎 | Markdown（原生支持） | 直接透传 | 前端 Markdown 预览 |
 | 微博 | 纯文本 + 长文图片 | 截取 140 字摘要 + 全文生成图片卡片 | 后端生成预览图 |
 | CSDN | Markdown（GFM） | 基本透传 | 前端 Markdown 预览 |
 | 掘金 | Markdown（GFM） | 基本透传，注意掘金草稿 API 字段差异 | 前端 Markdown 预览 |
@@ -42,14 +44,14 @@ Markdown → 各平台原生格式的转换层。**渲染引擎是转换逻辑�
 - `supportsMermaid === false` → Mermaid 图表调用 `adapter.renderFallbackImage()` 转图片
 - `maxImageWidth` → 缩放内嵌图片至该宽度
 
-转换在发布时按需执行：每个目标平台独立调用渲染引擎，生成该平台的 `platformContent`，无需预先存储。
+转换在发布时按需执行：每个目标平台独立调用渲染引擎，生成该平台的 `platformContent`。
 
 ### 1.3 发布引擎
 
-- 发布前全量检查（所有目标平台登录态、必填字段、图片上传状态）
+- 发布前全量检查（所有目标平台登录态、必填字段）
 - 支持定时发布（后期引入，初期仅即时发布）
 - 发布失败自动重试（最多 3 次，指数退避）
-- 发布状态追踪：草稿中 → 排队中 → 发布中 → 已发布 / 部分失败 / 失败
+- 发布状态追踪：pending → converting → publishing → published / failed
 - **实时进度推送**：通过 SSE 向前端推送每个平台的发布进度
 - **独立发布**：各平台发布互不影响，一个失败不影响其他
 - 后期引入 BullMQ + Redis 实现任务队列（初期用内存队列）
@@ -108,6 +110,12 @@ interface PublishProgress {
 
 // 前端预览函数签名（浏览器环境，同步渲染到 DOM）
 type PreviewRenderer = (markdown: string, container: HTMLElement) => void;
+
+// 前端预览注册表——platformId → PreviewRenderer 的映射
+// 前端在启动时构建此表：
+// import { previewRenderer as wechatPreview } from "/@adapters/wechat/preview";
+// import { previewRenderer as zhihuPreview } from "/@adapters/zhihu/preview";
+// const registry: Record<string, PreviewRenderer> = { wechat: wechatPreview, zhihu: zhihuPreview, ... };
 ```
 
 **适配器包结构**（每个平台一个目录）：
@@ -164,11 +172,12 @@ interface PlatformAdapter {
 ```
 1. 前端 POST /api/platforms/wechat/auth → 后端
 2. 后端启动 Playwright，打开微信公众平台登录页
-3. 后端截取二维码图片 → 返回 { qrcodeUrl: "/api/platforms/wechat/qrcode" }
-4. 前端展示二维码图片
-5. 后端轮询检测登录状态（页面 URL 变化 / Cookie 出现）
-6. 登录成功后，保存 browserState 到 platform_sessions
-7. 前端通过 GET /api/platforms/wechat/status 轮询或 SSE 感知登录完成
+3. 后端截取二维码图片，保存为临时文件
+4. 后端返回 { qrcodeUrl: "/api/platforms/wechat/qrcode" }
+5. 前端展示二维码图片
+6. 后端轮询检测登录状态（页面 URL 变化 / Cookie 出现）
+7. 登录成功后，保存 browserState 到 platform_sessions
+8. 前端通过 GET /api/platforms/wechat/status 轮询感知登录完成，关闭二维码
 ```
 
 ### 1.5 文章管理
@@ -189,6 +198,7 @@ interface PlatformAdapter {
 | UI 组件 | Tailwind CSS + shadcn/ui | tailwind ^3 |
 | 后端运行时 | Node.js + TypeScript | >=20 LTS |
 | Web 框架 | Hono | ^4 |
+| CORS | Hono cors 中间件 | — |
 | 数据库 | SQLite (better-sqlite3) | latest |
 | ORM | Drizzle ORM | latest |
 | 浏览器自动化 | Playwright | latest |
@@ -207,7 +217,7 @@ crosspost/
 │   ├── web/                 # React 前端
 │   │   ├── src/
 │   │   │   ├── editor/      # Markdown 编辑器 + 工具栏
-│   │   │   ├── preview/     # 各平台预览面板（纯前端渲染）
+│   │   │   ├── preview/     # 平台预览面板 + previewRegistry
 │   │   │   ├── dashboard/   # 文章管理 & 发布历史
 │   │   │   ├── settings/    # 平台账号配置（含扫码登录 UI）
 │   │   │   ├── components/  # 通用 UI 组件
@@ -261,10 +271,10 @@ crosspost/
 |---|---|---|
 | id | TEXT (UUID) | 主键 |
 | article_id | TEXT | 关联 articles.id |
-| platform_id | TEXT | 平台标识（wechat/zhihu/weibo/csdn/juejin） |
+| platform_id | TEXT | 平台标识 |
 | platform_content | TEXT | 转换后的平台格式 |
 | publish_url | TEXT | 发布后的公开链接 |
-| status | TEXT | pending / publishing / published / failed |
+| status | TEXT | pending / converting / publishing / published / failed |
 | error_message | TEXT | 失败原因 |
 | published_at | TEXT | |
 | created_at | TEXT | |
@@ -283,7 +293,7 @@ crosspost/
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | id | TEXT (UUID) | 主键 |
-| article_id | TEXT | 关联文章，可空（封面图等独立图片） |
+| article_id | TEXT | 关联文章，可空 |
 | local_path | TEXT | 本地文件路径 |
 | uploaded_urls | TEXT (JSON) | { platform_id: url } |
 | created_at | TEXT | |
@@ -302,8 +312,9 @@ crosspost/
 | POST | /api/articles/:id/publish | `{ platforms: string[] }` | 发布到指定平台 |
 | GET | /api/articles/:id/publish/stream | — | SSE 实时进度流 |
 | GET | /api/articles/:id/platforms | — | 查询各平台发布状态 |
-| POST | /api/images/upload | `multipart/form-data` | 上传图片 |
-| POST | /api/platforms/:platform/auth | `{ type, data }` 或为空（扫码） | 平台登录 |
+| POST | /api/images/upload | `multipart/form-data` | 上传图片到本地存储 |
+| POST | /api/platforms/:platform/auth | `{ type, data }` 或为空 | 平台登录 |
+| GET | /api/platforms/:platform/qrcode | — | 获取扫码登录二维码图片 |
 | GET | /api/platforms/:platform/status | — | 检查登录态 |
 | GET | /api/platforms | — | 列出支持的平台及能力 |
 
@@ -317,12 +328,16 @@ crosspost/
 3. 前端 POST /api/articles/:id/publish { platforms: ["wechat", "zhihu"] }
 4. 后端返回 { ok: true } 表示已接收入队
 5. 前端立即建立 SSE: GET /api/articles/:id/publish/stream
-6. 渲染引擎对每个平台独立转换 Markdown → platformContent（并行）
-7. 转换结果存入 article_platforms（status=pending）
-8. 逐个平台调用 adapter.publish(input, onProgress)
-   - SSE 推送: { platformId, phase: "uploading_images", percent: 20 } 等
-9. 每个平台发布完成/失败 → 更新 article_platforms 状态
-10. 所有平台处理完毕 → SSE 推送最终摘要 → 关闭连接
+6. 渲染引擎并行转换 Markdown → 各平台 platformContent（纯格式转换，不含图片上传）
+7. 转换结果存入 article_platforms（status=converting → pending）
+8. 逐个平台串行调用 adapter.publish(input, onProgress)
+   串行原因：Playwright 单浏览器实例，并行操作会互相干扰（焦点、弹窗等）
+   - 阶段 1：uploadImage() 上传图片到平台 → 替换 platformContent 中的本地路径
+     SSE 推送: { platformId, phase: "uploading_images", percent: 0-50 }
+   - 阶段 2：提交内容到平台
+     SSE 推送: { platformId, phase: "submitting", percent: 50-100 }
+9. 每个平台发布完成/失败 → 更新 article_platforms.status + publish_url
+10. 所有平台处理完毕 → SSE 推送: { phase: "done", summary: [...] } → 关闭连接
 ```
 
 ---
@@ -344,7 +359,7 @@ crosspost/
 | 里程碑 | 内容 |
 |---|---|
 | M1 - 骨架 | pnpm workspace + React + Hono + SQLite 搭起来，编辑器能写 Markdown |
-| M2 - 渲染 | 渲染引擎实现，前端预览微信公众号和知乎效果 |
+| M2 - 渲染 | 渲染引擎 + previewRegistry，前端预览微信公众号和知乎效果 |
 | M3 - 发布（知乎） | 知乎适配器（混合路线：API 优先 + Playwright 降级），端到端发布 |
 | M4 - 发布（公众号） | 微信公众号适配器（Playwright）+ 扫码登录 + SSE 进度推送 |
 | M5 - 扩展 | CSDN、掘金、微博适配器 |
