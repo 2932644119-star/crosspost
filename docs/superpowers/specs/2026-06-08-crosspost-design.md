@@ -32,7 +32,7 @@ Markdown → 各平台原生格式的转换层。**渲染引擎是转换逻辑�
 |---|---|---|---|
 | 微信公众号 | HTML 富文本（内联 CSS，`<img>` 保留本地路径） | 代码块→截图，公式→图片 | 前端 HTML 预览 |
 | 知乎 | Markdown（原生支持） | 直接透传 | 前端 Markdown 预览 |
-| 微博 | 纯文本 + 长文图片 | 截取 140 字摘要 + 全文生成图片卡片 | 后端生成 → API 返回预览图 |
+| 微博 | 纯文本 + 长文图片 | 截取 140 字摘要 + 全文生成图片卡片 | 后端生成预览图 |
 | CSDN | Markdown（GFM） | 基本透传 | 前端 Markdown 预览 |
 | 掘金 | Markdown（GFM） | 基本透传，注意掘金草稿 API 字段差异 | 前端 Markdown 预览 |
 
@@ -44,7 +44,9 @@ Markdown → 各平台原生格式的转换层。**渲染引擎是转换逻辑�
 - `supportsMermaid === false` → Mermaid 图表 → `renderFallbackImage(html, "mermaid")`
 - `maxImageWidth` → 缩放内嵌图片至该宽度
 
-转换在发布时按需执行：每个目标平台独立调用渲染引擎，生成该平台的 `platformContent`。
+> `renderFallbackImage` 内部通过 Playwright 将 HTML 渲染为截图，因此依赖浏览器单例。该调用不涉及平台登录态，仅做通用截图。
+
+转换在发布时按需执行：每个目标平台独立调用渲染引擎，生成该平台的 `platformContent`。转换失败时该平台标记 `status=failed`，不影响其他平台。
 
 ### 1.3 发布引擎
 
@@ -56,6 +58,7 @@ Markdown → 各平台原生格式的转换层。**渲染引擎是转换逻辑�
 - **实时进度推送**：通过 SSE 向前端推送每个平台的发布进度
 - **SSE 断开恢复**：前端可通过 `GET /api/articles/:id/platforms` 轮询兜底
 - **独立发布**：各平台发布互不影响，一个失败不影响其他
+- **SSE 心跳**：每 15 秒发送 `:keepalive` 注释行，防止代理超时断开
 - 后期引入 BullMQ + Redis 实现任务队列（初期用内存队列）
 
 ### 1.4 平台适配器
@@ -94,7 +97,7 @@ interface PublishInput {
   title: string;
   platformContent: string;      // 渲染引擎已转换的平台格式
   tags?: string[];
-  coverImage?: string;          // 封面图本地路径（适配器负责上传）
+  coverImage?: string;          // 封面图本地路径（适配器在 upload_images 阶段上传）
 }
 
 // 发布结果
@@ -109,7 +112,7 @@ interface PublishResult {
 interface PublishProgress {
   publishId: string;
   platformId: string;
-  phase: "converting" | "uploading_images" | "submitting" | "done";
+  phase: "converting" | "uploading_images" | "submitting" | "done" | "error";
   message: string;
   percent: number;
 }
@@ -131,9 +134,6 @@ adapters/wechat/
 └── utils.ts           # 平台特有工具函数
 ```
 
-- `index.ts` 导出 `PlatformAdapter` 实例，运行在 Node.js 端
-- `preview.ts` 导出 `PreviewRenderer`，由前端通过 Vite alias 直接 import，**不得引用任何 Node.js API**
-
 **统一适配器接口**：
 
 ```typescript
@@ -142,7 +142,7 @@ interface PlatformAdapter {
   readonly platformName: string;
   readonly capabilities: AdapterCapabilities;
 
-  // 前端方法（由 preview.ts 单独导出，浏览器环境）
+  // 前端方法（由 preview.ts 单独导出）
   // previewRenderer: PreviewRenderer;
 
   // 后端方法（Node.js 环境）
@@ -166,6 +166,7 @@ interface PlatformAdapter {
 
 - 后端启动时在 `server/src/services/browser.ts` 中预热单例浏览器实例
 - 适配器在 `publish()` 中通过该实例创建独立 context（隔离 Cookie/Storage）
+- `renderFallbackImage` 也使用该实例（创建临时 page 截图，不需要平台登录）
 - `validateSession()` 用轻量请求检查，不启动浏览器
 - 浏览器进程随服务关闭而退出
 
@@ -186,7 +187,7 @@ interface PlatformAdapter {
 
 - **草稿系统**：自动保存（每次编辑 debounce 2s），版本历史
 - **发布记录**：平台 × 文章矩阵，URL、发布时间、状态
-- **跨平台关联**：同一篇文章在不同平台的对应关系，文章的「已发布」状态由 `article_platforms` 推导（任一平台 status=published 即视为已发布）
+- **跨平台关联**：同一篇文章在不同平台的对应关系，文章的「已发布」状态由 `article_platforms` 推导
 - **标签 & 分类**：按文章独立管理
 
 ---
@@ -199,14 +200,15 @@ interface PlatformAdapter {
 | Markdown 编辑器 | Milkdown | ^7 | |
 | UI 组件 | Tailwind CSS + shadcn/ui | tailwind ^3 | |
 | 后端运行时 | Node.js + TypeScript | >=20 LTS | |
-| Web 框架 | Hono | ^4 | 含 cors 中间件 |
-| 数据库 | SQLite (better-sqlite3) | latest | 文件存 data/crosspost.db |
-| ORM | Drizzle ORM | latest | 含 migrate 命令 |
-| 浏览器自动化 | Playwright | latest | Docker 需安装 Chromium 依赖 |
-| 实时推送 | SSE（Hono stream） | — | |
-| 构建工具（前端） | Vite | ^5 | 需配置 adapters alias |
+| Web 框架 | Hono | ^4 | 默认端口 3000，可通过 PORT 环境变量覆盖 |
+| CORS | Hono cors 中间件 | — | 开发环境允许 localhost:5173 |
+| 数据库 | SQLite (better-sqlite3) | latest | 路径 data/crosspost.db |
+| ORM | Drizzle ORM | latest | 迁移命令：`pnpm --filter server db:push` |
+| 浏览器自动化 | Playwright | latest | Docker 需 chromium 基础镜像 |
+| 实时推送 | SSE（Hono stream） | — | 15s 心跳保活 |
+| 构建（前端） | Vite | ^5 | 开发代理 /api → localhost:3000 |
 | 包管理 | pnpm workspace | latest | |
-| 部署 | Docker | — | 基础镜像需含 Chromium |
+| 部署 | Docker | — | 单容器，含 Node.js + Chromium |
 
 ---
 
@@ -215,28 +217,28 @@ interface PlatformAdapter {
 ```
 crosspost/
 ├── data/                    # 运行时数据（gitignore）
-│   ├── crosspost.db         # SQLite 数据库
+│   ├── crosspost.db
 │   ├── uploads/             # 用户上传的图片
 │   └── qrcode/              # 扫码登录临时二维码
 ├── packages/
-│   ├── web/                 # React 前端
+│   ├── web/                 # React 前端（Vite，端口 5173）
 │   │   ├── src/
 │   │   │   ├── editor/      # Markdown 编辑器 + 工具栏
 │   │   │   ├── preview/     # 平台预览面板 + previewRegistry
 │   │   │   ├── dashboard/   # 文章管理 & 发布历史
 │   │   │   ├── settings/    # 平台账号配置（含扫码登录 UI）
 │   │   │   ├── components/  # 通用 UI 组件
-│   │   │   └── lib/         # 工具函数
+│   │   │   └── lib/         # 工具函数、API 客户端
 │   │   ├── index.html
-│   │   └── vite.config.ts   # 含 @adapters -> ../adapters alias
-│   ├── server/              # Hono 后端 API
+│   │   └── vite.config.ts   # @adapters alias + /api proxy → :3000
+│   ├── server/              # Hono 后端 API（端口 3000，可配置）
 │   │   ├── src/
 │   │   │   ├── routes/      # REST API 路由
-│   │   │   ├── services/    # 业务逻辑层
-│   │   │   │   ├── renderer.ts        # 渲染引擎
-│   │   │   │   ├── publisher.ts       # 发布编排器
-│   │   │   │   ├── adapter-registry.ts # 适配器注册表
-│   │   │   │   └── browser.ts         # Playwright 单例
+│   │   │   ├── services/
+│   │   │   │   ├── renderer.ts           # 渲染引擎
+│   │   │   │   ├── publisher.ts          # 发布编排器（SSE 流管理）
+│   │   │   │   ├── adapter-registry.ts   # 适配器注册表
+│   │   │   │   └── browser.ts            # Playwright 单例
 │   │   │   ├── db/          # Drizzle schema & 查询
 │   │   │   ├── middleware/  # cors、错误处理
 │   │   │   └── index.ts     # 入口
@@ -244,20 +246,16 @@ crosspost/
 │   └── adapters/            # 平台适配器包
 │       ├── core/            # 接口定义 & 类型
 │       ├── wechat/          # 微信公众号适配器
-│       │   ├── index.ts     # PlatformAdapter（Node.js）
-│       │   ├── preview.ts   # PreviewRenderer（浏览器兼容）
-│       │   └── types.ts
 │       ├── zhihu/           # 知乎适配器
 │       ├── weibo/           # 微博适配器
 │       ├── csdn/            # CSDN 适配器
 │       └── juejin/          # 掘金适配器
-├── docker-compose.yml       # 含 Chromium 基础镜像
+├── .env.example             # PORT=3000, DATABASE_PATH=./data/crosspost.db
+├── docker-compose.yml       # Chromium 基础镜像
 ├── Dockerfile
 ├── pnpm-workspace.yaml
-├── package.json
+├── package.json             # workspace scripts: dev, build, start
 └── docs/
-    └── superpowers/
-        └── specs/
 ```
 
 ---
@@ -274,20 +272,18 @@ crosspost/
 | created_at | TEXT | |
 | updated_at | TEXT | |
 
-> 文章发布状态从 `article_platforms` 推导，articles 表不存 status 字段。
-
 ### article_platforms（发布记录）
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | id | TEXT (UUID) | 主键 |
 | article_id | TEXT | 关联 articles.id |
-| publish_id | TEXT (UUID) | 发布批次 ID，同一次发布操作共享 |
+| publish_id | TEXT (UUID) | 发布批次 ID |
 | platform_id | TEXT | 平台标识 |
 | platform_content | TEXT | 转换后的平台格式 |
 | publish_url | TEXT | 发布后的公开链接 |
 | status | TEXT | pending / converting / publishing / published / failed |
 | error_message | TEXT | 失败原因 |
-| published_at | TEXT | adapter.publish() 成功返回时设置 |
+| published_at | TEXT | |
 | created_at | TEXT | |
 
 ### platform_sessions（平台登录态）
@@ -295,8 +291,8 @@ crosspost/
 |---|---|---|
 | id | TEXT (UUID) | 主键 |
 | platform_id | TEXT | 平台标识 |
-| cookies | TEXT (JSON) | Cookie 序列化（API 类平台） |
-| browser_state | TEXT (JSON) | Playwright storageState（浏览器类平台） |
+| cookies | TEXT (JSON) | Cookie 序列化 |
+| browser_state | TEXT (JSON) | Playwright storageState |
 | expires_at | TEXT | 过期时间 |
 | created_at | TEXT | |
 
@@ -313,22 +309,24 @@ crosspost/
 
 ## 5. API 设计
 
-| 方法 | 路径 | 请求体 | 说明 |
-|---|---|---|---|
-| GET | /api/articles | — | 文章列表（含推导的发布状态） |
-| POST | /api/articles | `{ title, content, tags? }` | 创建文章 |
-| GET | /api/articles/:id | — | 文章详情 |
-| PUT | /api/articles/:id | `{ title?, content?, tags? }` | 更新文章 |
-| DELETE | /api/articles/:id | — | 删除文章 |
-| POST | /api/articles/:id/publish | `{ platforms: string[] }` | 返回 `{ ok: true, publishId }` |
-| GET | /api/articles/:id/publish/stream | `?publishId=xxx` | SSE 实时进度流 |
-| GET | /api/articles/:id/platforms | — | 查询各平台发布状态（SSE 断开时的轮询兜底） |
-| POST | /api/images/upload | `multipart/form-data` | 上传图片到 data/uploads/ |
-| POST | /api/platforms/:platform/auth | `{ type, data }` 或为空 | 平台登录 |
-| GET | /api/platforms/:platform/qrcode | — | 获取扫码登录二维码图片 |
-| GET | /api/platforms/:platform/status | — | 检查登录态 |
-| GET | /api/platforms/:platform/preview | `?content=...` | 后端生成平台预览图（微博等） |
-| GET | /api/platforms | — | 列出支持的平台及能力 |
+| 方法 | 路径 | 请求体 | 响应 | 说明 |
+|---|---|---|---|---|
+| GET | /api/articles | — | `{ articles: [{ id, title, tags, platformStatuses: { wechat: "published", zhihu: null }, created_at, updated_at }] }` | 文章列表 |
+| POST | /api/articles | `{ title, content, tags? }` | `{ id, title, ... }` | 创建文章 |
+| GET | /api/articles/:id | — | `{ id, title, content, tags, platformStatuses, ... }` | 文章详情 |
+| PUT | /api/articles/:id | `{ title?, content?, tags? }` | `{ id, ... }` | 更新文章 |
+| DELETE | /api/articles/:id | — | `{ ok: true }` | 删除文章 |
+| POST | /api/articles/:id/publish | `{ platforms: string[] }` | `{ ok: true, publishId }` | 发布到指定平台 |
+| GET | /api/articles/:id/publish/stream | `?publishId=xxx` | SSE 流 | SSE 实时进度 |
+| GET | /api/articles/:id/platforms | — | `{ platforms: [{ id, platform_id, status, publish_url, error_message, published_at }] }` | 各平台发布状态 |
+| POST | /api/images/upload | `multipart/form-data` | `{ id, local_path }` | 上传图片 |
+| POST | /api/platforms/:platform/auth | `{ type, data }` 或空 | `{ ok: true }` 或 `{ qrcodeUrl }` | 平台登录 |
+| GET | /api/platforms/:platform/qrcode | — | 图片二进制 | 扫码登录二维码 |
+| GET | /api/platforms/:platform/status | — | `{ isLoggedIn: boolean, expiresAt }` | 检查登录态 |
+| POST | /api/platforms/:platform/preview | `{ content: string }` | `{ imageUrl: string }` | 后端生成预览图 |
+| GET | /api/platforms | — | `{ platforms: [{ id, name, capabilities, isLoggedIn }] }` | 平台列表 |
+
+> SSE 事件格式：`data: {"publishId":"...","platformId":"wechat","phase":"uploading_images","message":"上传图片 2/5","percent":30}\n\n`，每 15 秒插入 `:keepalive\n\n`。
 
 ---
 
@@ -340,41 +338,58 @@ crosspost/
 3. 前端 POST /api/articles/:id/publish { platforms: ["wechat", "zhihu"] }
 4. 后端生成 publishId（UUID），返回 { ok: true, publishId }
 5. 前端建立 SSE: GET /api/articles/:id/publish/stream?publishId=xxx
-6. 渲染引擎并行转换 Markdown → 各平台 platformContent（纯格式转换）
-7. 转换结果存入 article_platforms（含 publishId，status=pending）
-8. 逐个平台串行调用 adapter.publish(input, onProgress)
-   串行原因：Playwright 单浏览器实例，并行会焦点/弹窗冲突
-   - 阶段 1：uploadImage() 上传图片到平台 → 替换 platformContent 中的本地路径
-     SSE data: { publishId, platformId, phase: "uploading_images", message, percent }
-   - 阶段 2：提交内容到平台
-     SSE data: { publishId, platformId, phase: "submitting", message, percent }
-9. 每个平台完成/失败 → 更新 article_platforms.status + publish_url + published_at
-10. 全部完成 → SSE: { phase: "done", summary: [PublishResult, ...] } → 关闭连接
+6. 渲染引擎并行转换（每平台独立，含 renderFallbackImage 调用）
+   - 成功：platformContent → 存入 article_platforms（status=pending）
+   - 失败：该平台 status=failed，SSE 推送 { phase: "error", message }
+7. 逐个平台串行调用 adapter.publish(input, onProgress)
+   串行原因：Playwright 单实例并行会冲突
+   - 阶段 1（uploading_images）：
+     上传封面图 coverImage（如有）
+     遍历 platformContent 中的 <img>，uploadImage() 上传到平台
+     替换 platformContent 中的本地路径为平台 URL
+     SSE: { phase: "uploading_images", percent: 0-50 }
+   - 阶段 2（submitting）：
+     提交最终 platformContent 到平台
+     SSE: { phase: "submitting", percent: 50-100 }
+8. 每个平台完成/失败 → 更新 article_platforms.status + publish_url + published_at
+9. 全部完成 → SSE: { phase: "done", summary: [PublishResult, ...] } → 关闭
 ```
 
-> SSE 连接意外断开时，前端可轮询 `GET /api/articles/:id/platforms` 获取最新状态。
+> SSE 意外断开时，前端轮询 `GET /api/articles/:id/platforms` 恢复状态。
 
 ---
 
-## 7. 不做的（v0.1 范围外）
+## 7. 环境变量
 
-- 多用户/租户系统（初期单用户）
-- 移动端适配（先做桌面 Web）
-- 图片 CDN（图片存本地 data/uploads/）
-- 定时发布（先做即时发布）
-- 数据分析（阅读量/点赞统计）
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `PORT` | `3000` | 服务端端口 |
+| `DATABASE_PATH` | `./data/crosspost.db` | SQLite 路径 |
+| `UPLOAD_DIR` | `./data/uploads` | 图片上传目录 |
+| `CORS_ORIGIN` | `http://localhost:5173` | 允许的前端来源 |
+
+---
+
+## 8. 不做的（v0.1 范围外）
+
+- 多用户/租户系统
+- 移动端适配
+- 图片 CDN
+- 定时发布
+- 数据分析
 - AI 辅助写作
 - 团队协作
+- 历史版本 diff / 回滚
 
 ---
 
-## 8. 里程碑
+## 9. 里程碑
 
 | 里程碑 | 内容 |
 |---|---|
-| M1 - 骨架 | pnpm workspace + React + Hono + SQLite + Playwright 单例 + data/ 目录 |
-| M2 - 渲染 | 渲染引擎 + previewRegistry，前端预览微信公众号和知乎效果 |
-| M3 - 发布（知乎） | 知乎适配器（混合路线）+ adapter-registry + SSE publishId 流 |
-| M4 - 发布（公众号） | 微信公众号适配器（Playwright）+ 扫码登录 + 图片上传 + SSE |
+| M1 - 骨架 | pnpm workspace + Vite + Hono(:3000) + SQLite + Playwright 单例 + .env |
+| M2 - 渲染 | 渲染引擎 + previewRegistry，前端预览微信公众号和知乎 |
+| M3 - 发布（知乎） | 知乎适配器 + adapter-registry + SSE publishId 流 |
+| M4 - 发布（公众号） | 公众号适配器（Playwright）+ 扫码登录 + 封面/图片上传 + SSE |
 | M5 - 扩展 | CSDN、掘金、微博适配器 + 后端预览图 API |
-| M6 - 完善 | 草稿管理、自动保存、发布历史、错误重试、Docker + Chromium |
+| M6 - 完善 | 草稿自动保存、发布历史、错误重试、Docker + Chromium |
