@@ -73,20 +73,18 @@ export default function App() {
         if (loginCookie) {
           await api.platforms.login(showLogin, "cookie", { cookie: loginCookie });
         } else {
-          // Start QR login
+          // Start QR login — returns immediately
           const res = await fetch(`/api/platforms/${showLogin}/auth`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ type: "qrcode", data: {} }),
           });
-          if (!res.ok) {
-            const err = await res.json();
-            throw new Error(err.error);
-          }
-          // Show QR code image
+          const loginData = await res.json();
+          if (!res.ok) throw new Error(loginData.error);
+          // Show QR code immediately
           setQrUrl(`/api/platforms/${showLogin}/qrcode?t=${Date.now()}`);
           setQrPolling(true);
-          return; // Don't close dialog — wait for scan
+          return;
         }
       } else if (needsPassword(showLogin)) {
         await api.platforms.login(showLogin, "password", { username: loginUser, password: loginPass });
