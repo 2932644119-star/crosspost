@@ -7,3 +7,16 @@ export const ZHIHU_CAPABILITIES: AdapterCapabilities = {
   supportsTables: true,
   maxImageWidth: 800,
 };
+
+export interface ZhihuDraftResponse {
+  id: string;
+  slug: string;
+  title: string;
+  url: string;
+}
+
+export interface ZhihuImageResponse {
+  url: string;
+  original_url: string;
+  watermark_url: string;
+}

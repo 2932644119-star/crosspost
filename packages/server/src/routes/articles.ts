@@ -1,13 +1,26 @@
-﻿import { Hono } from "hono";
+import { Hono } from "hono";
+import { stream, streamSSE } from "hono/streaming";
 import { v4 as uuid } from "uuid";
 import { db } from "../db/index.js";
-import { articles } from "../db/schema.js";
+import { articles, articlePlatforms } from "../db/schema.js";
 import { eq } from "drizzle-orm";
+import { createPublishJob, subscribeToJob } from "../services/publisher.js";
+import type { PlatformId, PublishProgress } from "@crosspost/core";
 
 export const articlesRoute = new Hono()
   .get("/", async (c) => {
     const rows = db.select().from(articles).all();
-    return c.json({ articles: rows.map((a) => ({ ...a, platformStatuses: {} })) });
+    // Derive platform statuses
+    const result = rows.map((a) => {
+      const platforms = db.select().from(articlePlatforms)
+        .where(eq(articlePlatforms.articleId, a.id)).all();
+      const platformStatuses: Record<string, string | null> = {};
+      for (const p of platforms) {
+        platformStatuses[p.platformId] = p.status;
+      }
+      return { ...a, platformStatuses };
+    });
+    return c.json({ articles: result });
   })
   .post("/", async (c) => {
     const body = await c.req.json();
@@ -27,7 +40,13 @@ export const articlesRoute = new Hono()
   .get("/:id", async (c) => {
     const row = db.select().from(articles).where(eq(articles.id, c.req.param("id"))).get();
     if (!row) return c.json({ error: "Not found" }, 404);
-    return c.json({ ...row, platformStatuses: {} });
+    const platforms = db.select().from(articlePlatforms)
+      .where(eq(articlePlatforms.articleId, row.id)).all();
+    const platformStatuses: Record<string, string | null> = {};
+    for (const p of platforms) {
+      platformStatuses[p.platformId] = p.status;
+    }
+    return c.json({ ...row, platformStatuses });
   })
   .put("/:id", async (c) => {
     const body = await c.req.json();
@@ -40,4 +59,67 @@ export const articlesRoute = new Hono()
   .delete("/:id", async (c) => {
     db.delete(articles).where(eq(articles.id, c.req.param("id"))).run();
     return c.json({ ok: true });
+  })
+  // Publish endpoint
+  .post("/:id/publish", async (c) => {
+    const body = await c.req.json();
+    const platforms = body.platforms as PlatformId[];
+    if (!platforms || platforms.length === 0) {
+      return c.json({ error: "No platforms specified" }, 400);
+    }
+
+    try {
+      const publishId = createPublishJob(c.req.param("id"), platforms);
+      return c.json({ ok: true, publishId });
+    } catch (err: any) {
+      return c.json({ error: err.message }, 500);
+    }
+  })
+  // SSE stream
+  .get("/:id/publish/stream", (c) => {
+    const publishId = c.req.query("publishId");
+    if (!publishId) return c.json({ error: "publishId required" }, 400);
+
+    return streamSSE(c, async (s) => {
+      let closed = false;
+
+      const unsubscribe = subscribeToJob(publishId, (event: PublishProgress) => {
+        if (closed) return;
+        s.writeSSE({
+          data: JSON.stringify(event),
+        });
+        if (event.phase === "done" || event.phase === "error") {
+          // Check if all platforms done
+          // We send done event per platform; close when final platform reports
+        }
+      });
+
+      // Heartbeat
+      const heartbeat = setInterval(() => {
+        if (closed) return;
+        s.writeSSE({ data: ":keepalive" });
+      }, 15000);
+
+      s.onAbort(() => {
+        closed = true;
+        clearInterval(heartbeat);
+        unsubscribe();
+      });
+
+      // Wait for stream to close naturally after all platforms done
+      await new Promise<void>((resolve) => {
+        const check = setInterval(() => {
+          if (closed) {
+            clearInterval(check);
+            resolve();
+          }
+        }, 2000);
+      });
+    });
+  })
+  // Platform status for an article
+  .get("/:id/platforms", async (c) => {
+    const platforms = db.select().from(articlePlatforms)
+      .where(eq(articlePlatforms.articleId, c.req.param("id"))).all();
+    return c.json({ platforms });
   });
