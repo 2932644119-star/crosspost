@@ -1,0 +1,25 @@
+{
+  "name": "@crosspost/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "db:push": "drizzle-kit push"
+  },
+  "dependencies": {
+    "@crosspost/core": "workspace:*",
+    "drizzle-orm": "^0.33.0",
+    "hono": "^4.5.0",
+    "playwright": "^1.45.0",
+    "sql.js": "^1.11.0",
+    "uuid": "^10.0.0"
+  },
+  "devDependencies": {
+    "@types/uuid": "^10.0.0",
+    "drizzle-kit": "^0.24.0",
+    "tsx": "^4.16.0"
+  }
+}

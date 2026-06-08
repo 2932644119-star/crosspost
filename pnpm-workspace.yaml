@@ -1,2 +1,6 @@
-﻿packages:
+packages:
   - "packages/*"
+  - "packages/adapters/*"
+allowBuilds:
+  better-sqlite3: true
+  esbuild: true
