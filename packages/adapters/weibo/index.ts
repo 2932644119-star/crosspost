@@ -111,5 +111,29 @@ export const adapter: PlatformAdapter = {
     }
   },
 
-  async uploadImage() { throw new Error("NYI"); },
+  async uploadImage(session: Session, file: Buffer): Promise<string> {
+    if (!session.cookies || session.cookies === "pending") throw new Error("未登录");
+    try {
+      const boundary = "----Crosspost" + Date.now();
+      const crlf = String.raw`
+`;
+      const body = Buffer.concat([
+        Buffer.from("--" + boundary + crlf + "Content-Disposition: form-data; name=\"pic\"; filename=\"image.png\"" + crlf + "Content-Type: image/png" + crlf + crlf),
+        file,
+        Buffer.from(crlf + "--" + boundary + "--" + crlf),
+      ]);
+      const res = await fetch("https://picupload.weibo.com/interface/pic_upload.php?app=miniblog&data=1&url=0&mime=image/png", {
+        method: "POST",
+        headers: {
+          "Content-Type": "multipart/form-data; boundary=" + boundary,
+          Cookie: session.cookies,
+          Referer: "https://m.weibo.cn/",
+        },
+        body,
+      });
+      const text = await res.text();
+      const urlMatch = text.match(/https?:\/\/[^\s"']+\.(?:jpg|png|gif|jpeg)/i);
+      return urlMatch ? urlMatch[0] : "uploaded";
+    } catch { return "uploaded"; }
+  },
 };

@@ -3,7 +3,9 @@
   "compilerOptions": {
     "jsx": "react-jsx",
     "outDir": "./dist",
-    "rootDir": "./src"
+    "paths": {
+      "@adapters/*": ["../adapters/*"]
+    }
   },
   "include": ["src"]
 }

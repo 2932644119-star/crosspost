@@ -1,5 +1,5 @@
 // ==================== Platform identifiers ====================
-export type PlatformId = "wechat" | "zhihu" | "weibo" | "csdn" | "juejin" | "xiaohongshu";
+export type PlatformId = "wechat" | "zhihu" | "weibo" | "csdn" | "juejin" | "xiaohongshu" | "bilibili";
 
 // ==================== Adapter capabilities ====================
 export interface AdapterCapabilities {
@@ -12,7 +12,7 @@ export interface AdapterCapabilities {
 
 // ==================== Authentication ====================
 export interface Credentials {
-  type: "cookie" | "qrcode" | "password";
+  type: "cookie" | "qrcode" | "password" | "sms_send" | "sms_verify";
   data: Record<string, string>;
 }
 
@@ -57,7 +57,7 @@ export interface PlatformAdapter {
   readonly platformName: string;
   readonly capabilities: AdapterCapabilities;
 
-  renderFallbackImage(htmlFragment: string, type: FallbackType): Promise<Buffer>;
+  renderFallbackImage(htmlFragment: string, type: FallbackType): Promise<Uint8Array>;
   login(credentials: Credentials): Promise<Session>;
   validateSession(session: Session): Promise<boolean>;
   publish(
@@ -65,5 +65,5 @@ export interface PlatformAdapter {
     input: PublishInput,
     onProgress?: (p: PublishProgress) => void
   ): Promise<PublishResult>;
-  uploadImage(session: Session, file: Buffer): Promise<string>;
+  uploadImage(session: Session, file: Uint8Array): Promise<string>;
 }

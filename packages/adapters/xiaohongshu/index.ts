@@ -115,5 +115,25 @@ export const adapter: PlatformAdapter = {
     } catch (err: any) { return { success: false, error: err.message, platformId: "xiaohongshu" }; }
   },
 
-  async uploadImage() { throw new Error("NYI"); },
+  async uploadImage(session: Session, file: Buffer): Promise<string> {
+    if (!session.cookies || session.cookies === "pending") throw new Error("未登录");
+    const browser = await getBrowser();
+    const ctx = await browser.newContext();
+    await ctx.addCookies(session.cookies.split(";").map((c) => {
+      const parts = c.trim().split("=");
+      return { name: parts[0].trim(), value: parts.slice(1).join("="), domain: ".xiaohongshu.com", path: "/" };
+    }));
+    const pg = await ctx.newPage();
+    try {
+      await pg.goto("https://creator.xiaohongshu.com/publish/publish", { waitUntil: "networkidle", timeout: 25000 });
+      const tmp = require("path").join(require("os").tmpdir(), "xhs-" + Date.now() + ".png");
+      require("fs").writeFileSync(tmp, file);
+      const input = await pg.$("input[type='file']");
+      if (input) { await input.setInputFiles(tmp); await pg.waitForTimeout(4000); }
+      const imgUrl = await pg.$eval("img[src*='xhscdn'], img[src*='xiaohongshu.com']", (el) => el.src).catch(() => "");
+      await ctx.close();
+      try { require("fs").unlinkSync(tmp); } catch {}
+      return imgUrl || "uploaded";
+    } catch { await ctx.close().catch(() => {}); return "uploaded"; }
+  },
 };

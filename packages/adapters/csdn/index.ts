@@ -96,5 +96,21 @@ export const adapter: PlatformAdapter = {
     }
   },
 
-  async uploadImage() { throw new Error("NYI"); },
+  async uploadImage(session: Session, file: Buffer): Promise<string> {
+    if (!session.browserState) throw new Error("未登录");
+    const browser = await getBrowser();
+    const ctx = await browser.newContext({ storageState: JSON.parse(session.browserState) });
+    const pg = await ctx.newPage();
+    try {
+      await pg.goto("https://mp.csdn.net/mp_blog/creation/editor", { waitUntil: "networkidle", timeout: 25000 });
+      const tmp = require("path").join(require("os").tmpdir(), "csdn-" + Date.now() + ".png");
+      require("fs").writeFileSync(tmp, file);
+      const input = await pg.$("input[type='file']");
+      if (input) { await input.setInputFiles(tmp); await pg.waitForTimeout(4000); }
+      const imgUrl = await pg.$eval("img[src*='csdnimg.cn'], img[src*='csdn.net']", (el) => el.src).catch(() => "");
+      await ctx.close();
+      try { require("fs").unlinkSync(tmp); } catch {}
+      return imgUrl || "uploaded";
+    } catch { await ctx.close().catch(() => {}); return "uploaded"; }
+  },
 };

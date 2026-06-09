@@ -64,12 +64,13 @@ export const articlesRoute = new Hono()
   .post("/:id/publish", async (c) => {
     const body = await c.req.json();
     const platforms = body.platforms as PlatformId[];
+    const scheduledAt = body.scheduledAt as string | undefined;
     if (!platforms || platforms.length === 0) {
       return c.json({ error: "No platforms specified" }, 400);
     }
 
     try {
-      const publishId = createPublishJob(c.req.param("id"), platforms);
+      const publishId = createPublishJob(c.req.param("id"), platforms, scheduledAt);
       return c.json({ ok: true, publishId });
     } catch (err: any) {
       return c.json({ error: err.message }, 500);
@@ -116,6 +117,26 @@ export const articlesRoute = new Hono()
         }, 2000);
       });
     });
+  })
+  // Publish history for an article
+  .get("/:id/history", async (c) => {
+    const rows = db.select().from(articlePlatforms)
+      .where(eq(articlePlatforms.articleId, c.req.param("id")))
+      .all()
+      .sort((a,b) => (b.publishedAt || b.createdAt).localeCompare(a.publishedAt || a.createdAt));
+    const article = db.select().from(articles).where(eq(articles.id, c.req.param("id"))).get();
+    return c.json({ history: rows, article });
+  })
+  // Global publish history
+  .get("/-/history", async (c) => {
+    const all = db.select().from(articlePlatforms).all()
+      .sort((a,b) => (b.publishedAt || b.createdAt).localeCompare(a.publishedAt || a.createdAt))
+      .slice(0, 50);
+    const enriched = all.map(p => {
+      const article = db.select().from(articles).where(eq(articles.id, p.articleId)).get();
+      return { ...p, articleTitle: article?.title || "(已删除)" };
+    });
+    return c.json({ history: enriched });
   })
   // Platform status for an article
   .get("/:id/platforms", async (c) => {

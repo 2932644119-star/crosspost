@@ -7,7 +7,9 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
     "start": "node dist/index.js",
-    "db:push": "drizzle-kit push"
+    "db:push": "drizzle-kit push",
+    "test": "vitest run",
+    "test:watch": "vitest"
   },
   "dependencies": {
     "@crosspost/core": "workspace:*",
@@ -20,7 +22,9 @@
   },
   "devDependencies": {
     "@types/uuid": "^10.0.0",
+    "@vitest/coverage-v8": "^4.1.8",
     "drizzle-kit": "^0.24.0",
-    "tsx": "^4.16.0"
+    "tsx": "^4.16.0",
+    "vitest": "^3.2.6"
   }
 }

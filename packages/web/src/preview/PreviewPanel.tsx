@@ -21,17 +21,13 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({ markdown }) => {
   }, [markdown, activePlatform]);
 
   return (
-    <div className="h-full flex flex-col">
-      <div className="flex gap-1 border-b border-gray-200 mb-3">
+    <div className="card h-full flex flex-col overflow-hidden p-0">
+      <div className="flex gap-0 border-b border-[#e5e5e5] mb-0">
         {supportedPlatforms.map((p) => (
           <button
             key={p.id}
             onClick={() => setActivePlatform(p.id)}
-            className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
-              activePlatform === p.id
-                ? "border-blue-500 text-blue-600"
-                : "border-transparent text-gray-500 hover:text-gray-700"
-            }`}
+            className={`preview-tab ${activePlatform === p.id ? "active" : ""}`}
           >
             {p.name}
           </button>
@@ -39,7 +35,7 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({ markdown }) => {
       </div>
       <div
         ref={containerRef}
-        className="flex-1 overflow-y-auto bg-white border border-gray-200 rounded-lg p-4"
+        className="flex-1 overflow-y-auto bg-white rounded-b-lg p-4"
       />
     </div>
   );

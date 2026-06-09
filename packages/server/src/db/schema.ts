@@ -19,6 +19,7 @@ export const articlePlatforms = sqliteTable("article_platforms", {
   status: text("status").notNull().default("pending"),
   errorMessage: text("error_message"),
   publishedAt: text("published_at"),
+  scheduledAt: text("scheduled_at"),
   createdAt: text("created_at").notNull(),
 });
 
