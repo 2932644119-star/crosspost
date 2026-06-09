@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, "Noto Sans SC", sans-serif; color: #1a1a1a; padding: 48px 56px; }
+  .cover { text-align: center; padding: 80px 0 60px; border-bottom: 2px solid #e5e5e5; margin-bottom: 48px; }
+  .cover h1 { font-size: 36px; font-weight: 800; letter-spacing: -0.5px; margin-bottom: 12px; }
+  .cover .sub { font-size: 18px; color: #525252; margin-bottom: 24px; }
+  .cover .tags { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
+  .cover .tag { background: #f5f5f5; padding: 4px 14px; border-radius: 20px; font-size: 13px; color: #525252; }
+  .section { margin-bottom: 48px; }
+  .section h2 { font-size: 22px; font-weight: 700; margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid #e5e5e5; }
+  .section .desc { font-size: 14px; color: #737373; margin-bottom: 16px; line-height: 1.6; }
+  .section img { width: 100%; border-radius: 8px; border: 1px solid #e5e5e5; box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
+  .feature-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-bottom: 40px; }
+  .feature-card { background: #fafafa; border-radius: 8px; padding: 20px; border: 1px solid #e5e5e5; }
+  .feature-card h3 { font-size: 15px; font-weight: 600; margin-bottom: 6px; }
+  .feature-card p { font-size: 13px; color: #737373; line-height: 1.5; }
+  .tech-table { width: 100%; border-collapse: collapse; font-size: 14px; margin-bottom: 32px; }
+  .tech-table th, .tech-table td { border: 1px solid #e5e5e5; padding: 10px 14px; text-align: left; }
+  .tech-table th { background: #f5f5f5; font-weight: 600; width: 160px; }
+  .footer { text-align: center; font-size: 12px; color: #a3a3a3; margin-top: 48px; padding-top: 24px; border-top: 1px solid #e5e5e5; }
+  .page-break { page-break-before: always; }
+</style>
+</head>
+<body>
+
+<!-- Cover -->
+<div class="cover">
+  <h1>Crosspost</h1>
+  <p class="sub">多平台内容一键发布工具</p>
+  <div class="tags">
+    <span class="tag">React 18</span><span class="tag">TypeScript</span><span class="tag">Vite</span>
+    <span class="tag">Hono</span><span class="tag">SQLite</span><span class="tag">Playwright</span>
+    <span class="tag">Tailwind CSS</span><span class="tag">pnpm monorepo</span>
+  </div>
+</div>
+
+<!-- Features -->
+<div class="section">
+  <h2>核心功能</h2>
+  <div class="feature-grid">
+    <div class="feature-card">
+      <h3>📝 Markdown 编辑器</h3>
+      <p>内置工具栏，支持标题、粗体、斜体、代码块、列表、链接、图片等快捷插入，选中文字一键包裹语法</p>
+    </div>
+    <div class="feature-card">
+      <h3>👁 实时预览</h3>
+      <p>按平台独立预览，查看各平台实际渲染效果，支持微信公众号/知乎/CSDN/掘金/微博/小红书/B站</p>
+    </div>
+    <div class="feature-card">
+      <h3>🔐 多平台登录</h3>
+      <p>扫码 / 密码 / Cookie / 手机验证码，根据平台选择最优登录方式，会话持久化</p>
+    </div>
+    <div class="feature-card">
+      <h3>🚀 一键发布</h3>
+      <p>勾选多个平台，自动完成格式转换、图片上传、内容发布，SSE 实时进度推送</p>
+    </div>
+    <div class="feature-card">
+      <h3>⏰ 定时发布</h3>
+      <p>设定发布时间，后端定时调度器自动发布，适合内容运营场景</p>
+    </div>
+    <div class="feature-card">
+      <h3>📋 发布历史</h3>
+      <p>查看所有发布记录，包含文章/平台/状态/时间，支持查看已发布链接和重发</p>
+    </div>
+  </div>
+</div>
+
+<!-- Tech Stack -->
+<div class="section">
+  <h2>技术架构</h2>
+  <table class="tech-table">
+    <tr><th>前端</th><td>React 18 + TypeScript + Vite + Tailwind CSS</td></tr>
+    <tr><th>后端</th><td>Node.js + Hono + SQLite (sql.js)</td></tr>
+    <tr><th>浏览器自动化</th><td>Playwright（平台登录/发布适配）</td></tr>
+    <tr><th>包管理</th><td>pnpm monorepo（packages/web + server + adapters）</td></tr>
+    <tr><th>编辑器</th><td>自研 Markdown 编辑器（SVG 图标工具栏 + 自动保存）</td></tr>
+    <tr><th>支持平台</th><td>微信公众号 / 知乎 / CSDN / 掘金 / 微博 / 小红书 / B站</td></tr>
+  </table>
+</div>
+
+<!-- Platform Adapters -->
+<div class="section">
+  <h2>平台适配器架构</h2>
+  <p class="desc">采用适配器模式，每个平台实现统一的 PlatformAdapter 接口（login / validateSession / publish / uploadImage），通过 adapter-registry 动态加载。新增平台只需创建新 adapter 目录并注册即可。</p>
+  <table class="tech-table">
+    <tr><th>微信公众号</th><td>扫码登录（QR code + 轮询状态）</td></tr>
+    <tr><th>知乎</th><td>Cookie 登录 + Markdown 转 HTML 发布</td></tr>
+    <tr><th>CSDN</th><td>账号密码登录 + Markdown 发布</td></tr>
+    <tr><th>掘金</th><td>账号密码登录 + Markdown 发布</td></tr>
+    <tr><th>微博</th><td>Cookie 登录 + 短文本适配</td></tr>
+    <tr><th>小红书</th><td>手机验证码登录 + 图文发布</td></tr>
+    <tr><th>B站</th><td>手机验证码登录 + 专栏发布</td></tr>
+  </table>
+</div>
+
+<!-- Screenshots -->
+<h2 class="page-break" style="font-size:22px;font-weight:700;margin-bottom:16px;padding-bottom:8px;border-bottom:1px solid #e5e5e5">界面展示</h2>
+
+<div class="section">
+  <h2>主编辑界面</h2>
+  <p class="desc">左侧平台管理 + 中间 Markdown 编辑器 + 右侧实时预览，三栏布局</p>
+  <img src="screenshots/01-editor.png" alt="主编辑界面" style="max-height:620px;object-fit:contain;background:#fafafa" />
+</div>
+
+<div class="section">
+  <h2>登录弹窗</h2>
+  <p class="desc">微信扫码登录，点击左侧登录按钮弹出二维码，手机扫码自动完成登录</p>
+  <img src="screenshots/02-login.png" alt="登录界面" style="max-height:620px;object-fit:contain;background:#fafafa" />
+</div>
+
+<div class="section">
+  <h2>发布平台选择</h2>
+  <p class="desc">勾选目标平台，支持定时发布，一键推送到多个平台</p>
+  <img src="screenshots/03-publish.png" alt="发布界面" style="max-height:620px;object-fit:contain;background:#fafafa" />
+</div>
+
+<div class="footer">
+  <p>Crosspost — github.com/2932644119-star/crosspost</p>
+</div>
+
+</body>
+</html>
